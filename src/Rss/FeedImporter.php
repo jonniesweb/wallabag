@@ -4,6 +4,7 @@ namespace Wallabag\Rss;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Graby\Graby;
+use Masterminds\HTML5;
 use Sentry\State\Scope;
 use Wallabag\Entity\Entry;
 use Wallabag\Entity\RssFeed;
@@ -74,17 +75,7 @@ class FeedImporter
                                 throw new \RuntimeException('Special public capture unavailable.');
                             }
                         } else {
-                            $article = $this->http->get($url, FeedParser::MAX_BYTES);
-                            // A fresh extractor with prefetched content cannot perform secondary or multipage requests.
-                            $graby = new Graby(['singlepage' => false, 'multipage' => false]);
-                            $graby->setContentAsPrefetched($this->prepareArticleHtml($article['body']));
-                            unset($article['body']);
-                            $extracted = $graby->fetchContent($article['url']);
-                            if (empty($extracted['html']) || empty($extracted['title']) || $extracted['html'] === $graby->getConfig('error_message')) {
-                                throw new \RuntimeException('No readable article content.');
-                            }
-                            unset($article, $graby);
-                            $this->content->updateEntry($entry, $url, $extracted, true);
+                            $this->content->updateEntry($entry, $url, $this->extractArticle($url), true);
                         }
                         if ($item['title'] && !XPostExtractor::canonicalUrl($url)) {
                             $entry->setTitle($item['title']);
@@ -118,6 +109,21 @@ class FeedImporter
         return true;
     }
 
+    public function extractArticle(string $url): array
+    {
+        $article = $this->http->get($url, FeedParser::MAX_BYTES);
+        // A fresh extractor with prefetched content cannot perform secondary or multipage requests.
+        $graby = new Graby(['singlepage' => false, 'multipage' => false]);
+        $graby->setContentAsPrefetched($this->prepareArticleHtml($article['body']));
+        unset($article['body']);
+        $extracted = $graby->fetchContent($article['url']);
+        if (empty($extracted['html']) || empty($extracted['title']) || $extracted['html'] === $graby->getConfig('error_message')) {
+            throw new \RuntimeException('No readable article content.');
+        }
+
+        return $extracted;
+    }
+
     private function prepareArticleHtml(string $html): string
     {
         if (\strlen($html) <= PublicHttpClient::DEFAULT_MAX_BYTES || false === stripos($html, '<script')) {
@@ -125,22 +131,20 @@ class FeedImporter
         }
 
         // Readability copies the whole document while tidying it, before it removes scripts.
-        // Drop large inline datasets first and retain small scripts such as JSON-LD metadata.
-        $document = new \DOMDocument();
-        if (!$document->loadHTML($html, \LIBXML_NONET | \LIBXML_HTML_NODEFDTD | \LIBXML_NOERROR | \LIBXML_NOWARNING)) {
-            throw new \RuntimeException('Unable to parse large article HTML.');
-        }
+        // HTML5 keeps markup inside a script together, including HTML strings in JavaScript.
+        $parser = new HTML5(['disable_html_ns' => true]);
+        $document = $parser->loadHTML($html);
         $removed = false;
         $scripts = $document->getElementsByTagName('script');
         for ($i = $scripts->length - 1; $i >= 0; --$i) {
             $script = $scripts->item($i);
-            if (\strlen($script->textContent) > PublicHttpClient::DEFAULT_MAX_BYTES) {
+            if ('application/ld+json' !== strtolower(trim($script->getAttribute('type'))) || \strlen($script->textContent) > PublicHttpClient::DEFAULT_MAX_BYTES) {
                 $script->parentNode->removeChild($script);
                 $removed = true;
             }
         }
 
-        return $removed ? $document->saveHTML() : $html;
+        return $removed ? $parser->saveHTML($document) : $html;
     }
 
     private function reportFailure(RssFeed $feed, \Throwable $error, ?string $itemHash = null): void

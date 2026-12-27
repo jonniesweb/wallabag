@@ -94,6 +94,7 @@
         "laminas/laminas-code": "^4.16",
         "lcobucci/jwt": "^4.3",
         "league/html-to-markdown": "^5.1.1",
+        "masterminds/html5": "^2.11",
         "mgargano/simplehtmldom": "^1.5",
         "mnapoli/piwik-twig-extension": "^3.0",
         "monolog/monolog": "^2.10",
