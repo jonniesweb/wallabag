@@ -51,18 +51,19 @@ class FeedImporter
         $errors = [];
         $deadline = microtime(true) + 120;
         try {
-            $response = $this->http->get($feed->url);
+            $response = $this->http->get($feed->url, FeedParser::MAX_BYTES);
             $items = $this->parser->parse($response['body'], $response['url'], $feed->maxItems);
+            unset($response);
             foreach ($items as $item) {
                 if (microtime(true) > $deadline) {
                     $errors[] = 'Import time budget reached; remaining items will retry next cycle.';
                     break;
                 }
                 $url = $item['url'];
-                if ($this->em->getRepository(RssSeenItem::class)->findOneBy(['feed' => $feed, 'urlHash' => hash('sha256', $url)])) {
-                    continue;
-                }
                 try {
+                    if ($this->hasSeenItem($feed, $url, $item['item_id_hash'])) {
+                        continue;
+                    }
                     $this->http->validate($url);
                     $entry = $this->entries->findByUrlAndUserId($url, $feed->user->getId());
                     if (!$entry) {
@@ -73,7 +74,7 @@ class FeedImporter
                                 throw new \RuntimeException('Special public capture unavailable.');
                             }
                         } else {
-                            $article = $this->http->get($url);
+                            $article = $this->http->get($url, FeedParser::MAX_BYTES);
                             // A fresh extractor with prefetched content cannot perform secondary or multipage requests.
                             $graby = new Graby(['singlepage' => false, 'multipage' => false]);
                             $graby->setContentAsPrefetched($article['body']);
@@ -81,6 +82,7 @@ class FeedImporter
                             if (empty($extracted['html']) || empty($extracted['title']) || $extracted['html'] === $graby->getConfig('error_message')) {
                                 throw new \RuntimeException('No readable article content.');
                             }
+                            unset($article, $graby);
                             $this->content->updateEntry($entry, $url, $extracted, true);
                         }
                         if ($item['title'] && !XPostExtractor::canonicalUrl($url)) {
@@ -94,7 +96,7 @@ class FeedImporter
                         ++$feed->importedCount;
                     }
                     // Entry + seen marker commit together. Failed items remain retryable.
-                    $this->em->persist(new RssSeenItem($feed, $url));
+                    $this->em->persist(new RssSeenItem($feed, $url, $item['item_id_hash']));
                     $this->em->flush();
                     // Do not dispatch the legacy image downloader: it has a separate unpinned HTTP path.
                     // Source images remain in sanitized HTML; no server-side media fetch occurs here.
@@ -107,6 +109,40 @@ class FeedImporter
         }
         $feed->lastFetchAt = $now;
         $feed->lastError = $errors ? substr(implode("\n", $errors), 0, 4000) : null;
+        $this->em->flush();
+
+        return true;
+    }
+
+    private function hasSeenItem(RssFeed $feed, string $url, ?string $idHash): bool
+    {
+        $seen = $this->em->getRepository(RssSeenItem::class);
+        $byUrl = $seen->findOneBy(['feed' => $feed, 'urlHash' => hash('sha256', $url)]);
+        if (null === $idHash || $byUrl?->itemIdHash === $idHash) {
+            return null !== $byUrl;
+        }
+
+        if ($seen->findOneBy(['feed' => $feed, 'itemIdHash' => $idHash])) {
+            // Remember the new URL in case the publisher drops the ID later.
+            if (!$byUrl) {
+                $this->em->persist(new RssSeenItem($feed, $url));
+                $this->em->flush();
+            }
+
+            return true;
+        }
+
+        // Older feeds often used the original article URL as their GUID.
+        if (!$byUrl && !$seen->findOneBy(['feed' => $feed, 'urlHash' => $idHash])) {
+            return false;
+        }
+        if (!$byUrl) {
+            $this->em->persist(new RssSeenItem($feed, $url, $idHash));
+        } elseif (null === $byUrl->itemIdHash) {
+            $byUrl->itemIdHash = $idHash;
+        } else {
+            return true;
+        }
         $this->em->flush();
 
         return true;

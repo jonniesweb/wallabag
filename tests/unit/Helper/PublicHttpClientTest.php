@@ -53,7 +53,7 @@ class PublicHttpClientTest extends TestCase
         $client = new class() extends PublicHttpClient {
             public $requests = [];
 
-            protected function request(string $url, array $ips): array
+            protected function request(string $url, array $ips, int $maxBytes): array
             {
                 $this->requests[] = [$url, $ips];
 
@@ -80,7 +80,7 @@ class PublicHttpClientTest extends TestCase
                 return 1 === ++$this->resolutions ? ['1.1.1.1'] : ['127.0.0.1'];
             }
 
-            protected function request(string $url, array $ips): array
+            protected function request(string $url, array $ips, int $maxBytes): array
             {
                 ++$this->requests;
 

@@ -8,6 +8,8 @@ use GuzzleHttp\Psr7\UriResolver;
 /** Bounded, credential-free HTTP with DNS pinning on every redirect. */
 class PublicHttpClient
 {
+    public const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
+
     public static function normalize(string $base, string $url): string
     {
         return (string) UriResolver::resolve(new Uri($base), new Uri($url))->withFragment('');
@@ -57,11 +59,11 @@ class PublicHttpClient
     }
 
     /** @return array{url:string,body:string,status:int} */
-    public function get(string $url): array
+    public function get(string $url, int $maxBytes = self::DEFAULT_MAX_BYTES): array
     {
         for ($redirect = 0; $redirect <= 5; ++$redirect) {
             $ips = $this->validate($url);
-            $response = $this->request($url, $ips);
+            $response = $this->request($url, $ips, $maxBytes);
             $status = $response['status'];
             $body = $response['body'];
             $location = $response['location'];
@@ -86,7 +88,7 @@ class PublicHttpClient
     }
 
     /** Separate transport boundary allows offline redirect/rebinding regression tests. */
-    protected function request(string $url, array $ips): array
+    protected function request(string $url, array $ips, int $maxBytes): array
     {
         $parts = parse_url($url);
         $port = $parts['port'] ?? ('https' === strtolower($parts['scheme']) ? 443 : 80);
@@ -113,8 +115,8 @@ class PublicHttpClient
 
                 return \strlen($line);
             },
-            \CURLOPT_WRITEFUNCTION => static function ($ch, $chunk) use (&$body) {
-                if (\strlen($body) + \strlen($chunk) > 2 * 1024 * 1024) {
+            \CURLOPT_WRITEFUNCTION => static function ($ch, $chunk) use (&$body, $maxBytes) {
+                if (\strlen($body) + \strlen($chunk) > $maxBytes) {
                     return 0;
                 }
                 $body .= $chunk;
@@ -126,7 +128,7 @@ class PublicHttpClient
         $status = (int) curl_getinfo($ch, \CURLINFO_HTTP_CODE);
         curl_close($ch);
         if (false === $ok) {
-            throw new \RuntimeException('Fetch failed (timeout, TLS, network or 2 MiB size limit).');
+            throw new \RuntimeException(\sprintf('Fetch failed (timeout, TLS, network or %d MiB size limit).', $maxBytes / 1024 / 1024));
         }
 
         return ['body' => $body, 'status' => $status, 'location' => $location];

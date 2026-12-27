@@ -19,6 +19,8 @@
 
 RSS retains the old 30-minute schedule, enabled/disabled subscriptions, configurable recent-item window (default 10), relative URL resolution/fragment removal, publication dates, item categories and successful-item deduplication. Subscription tags are also applied. A pre-existing user entry counts as seen without overwriting it. Entries and seen markers flush together. Failures are visible on the UI/API and retry on the next cycle. A worker spends at most about 210 seconds on one feed (120-second loop budget plus a bounded in-flight request); the 30-minute claim exceeds that budget. The command limits each invocation to 10 feeds.
 
+The RSS worker accepts up to 20 MiB per feed or article response. It checks the normalized URL and a hash of the RSS GUID or Atom ID within each subscription. Missing IDs and IDs repeated in the same feed response use URL matching alone. Existing seen URLs acquire IDs as the feed is polled. An ID matching a previously seen URL also identifies a moved article. The worker never fetches an ID as a URL.
+
 The previous Medium-to-Freedium URL rewrite is deliberately removed: original URLs are kept and extraction failures are shown. Authentication, anti-bot gates and paywalls are not bypassed.
 
 ## API
