@@ -6,12 +6,14 @@ use Wallabag\Helper\PublicHttpClient;
 
 class FeedParser
 {
+    public const MAX_BYTES = 20 * 1024 * 1024;
+
     public function parse(string $xml, string $base, int $limit): array
     {
         if ('' === trim($xml)) {
             throw new \RuntimeException('Empty RSS/Atom feed.');
         }
-        if (\strlen($xml) > 2 * 1024 * 1024) {
+        if (\strlen($xml) > self::MAX_BYTES) {
             throw new \RuntimeException('Feed exceeds size limit or contains a forbidden DTD/entity.');
         }
         $doc = new \DOMDocument();
@@ -36,16 +38,26 @@ class FeedParser
         $xp = new \DOMXPath($doc);
         $nodes = $xp->query('/*[local-name()="rss"]/*[local-name()="channel"]/*[local-name()="item"] | /*[local-name()="feed"]/*[local-name()="entry"] | /*[local-name()="RDF"]/*[local-name()="item"]');
         $items = [];
+        $idPositions = [];
         foreach ($nodes as $node) {
+            $atom = 'entry' === $node->localName;
+            $idNodes = $xp->query('./*[local-name()="' . ($atom ? 'id' : 'guid') . '"]', $node);
+            $id = 1 === $idNodes->length ? trim($idNodes->item(0)->textContent) : '';
+            $idHash = '' === $id ? null : hash('sha256', $id);
+            // A publisher may reuse an ID, even outside the import window. Use URLs for all such items.
+            if (null !== $idHash && isset($idPositions[$idHash])) {
+                $items[$idPositions[$idHash]]['item_id_hash'] = null;
+                $idHash = null;
+            }
             if (\count($items) >= $limit) {
-                break;
+                continue;
             }
             $text = static function (string $name) use ($xp, $node): string {
                 return trim($xp->evaluate('string(./*[local-name()="' . $name . '"][1])', $node));
             };
             $linkNode = $xp->query('./*[local-name()="link"][1]', $node)->item(0);
             $url = $text('link');
-            if ('entry' === $node->localName) {
+            if ($atom) {
                 $linkNode = $xp->query('./*[local-name()="link" and (not(@rel) or @rel="alternate")][1]', $node)->item(0);
                 $url = $linkNode ? $linkNode->getAttribute('href') : '';
             }
@@ -68,7 +80,16 @@ class FeedParser
                 $tags[] = $category->getAttribute('term') ?: trim($category->textContent);
             }
             $date = $text('pubDate') ?: $text('published') ?: $text('updated') ?: $text('date');
-            $items[] = ['url' => PublicHttpClient::normalize($itemBase, $url), 'title' => $text('title'), 'tags' => array_filter($tags), 'date' => $date];
+            if (null !== $idHash) {
+                $idPositions[$idHash] = \count($items);
+            }
+            $items[] = [
+                'url' => PublicHttpClient::normalize($itemBase, $url),
+                'item_id_hash' => $idHash,
+                'title' => $text('title'),
+                'tags' => array_filter($tags),
+                'date' => $date,
+            ];
         }
 
         return $items;

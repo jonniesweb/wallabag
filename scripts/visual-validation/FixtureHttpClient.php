@@ -12,7 +12,7 @@ class WallabagVisualFixtureHttpClient extends \Wallabag\CoreBundle\Helper\Public
         throw new \RuntimeException('Unexpected validation DNS lookup: ' . $host);
     }
 
-    public function get(string $url): array
+    public function get(string $url, int $maxBytes = self::DEFAULT_MAX_BYTES): array
     {
         if ('1' !== getenv('WALLABAG_ISOLATED_VISUAL')) {
             throw new \RuntimeException('Synthetic HTTP fixture requires isolated validation mode.');

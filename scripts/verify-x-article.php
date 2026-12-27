@@ -23,7 +23,7 @@ $http = new class($payload, $argv[2]) extends Wallabag\CoreBundle\Helper\PublicH
         $this->id = $id;
     }
 
-    public function get(string $url): array
+    public function get(string $url, int $maxBytes = self::DEFAULT_MAX_BYTES): array
     {
         if ('https://api.fxtwitter.com/2/status/' . $this->id !== $url) {
             throw new RuntimeException('Unexpected outbound URL during offline replay.');
