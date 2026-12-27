@@ -4,6 +4,7 @@ namespace Wallabag\Rss;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Graby\Graby;
+use Sentry\State\Scope;
 use Wallabag\Entity\Entry;
 use Wallabag\Entity\RssFeed;
 use Wallabag\Entity\RssSeenItem;
@@ -56,8 +57,7 @@ class FeedImporter
             unset($response);
             foreach ($items as $item) {
                 if (microtime(true) > $deadline) {
-                    $errors[] = 'Import time budget reached; remaining items will retry next cycle.';
-                    break;
+                    throw new \RuntimeException('Import time budget reached; remaining items will retry next cycle.');
                 }
                 $url = $item['url'];
                 try {
@@ -101,17 +101,38 @@ class FeedImporter
                     // Do not dispatch the legacy image downloader: it has a separate unpinned HTTP path.
                     // Source images remain in sanitized HTML; no server-side media fetch occurs here.
                 } catch (\Throwable $e) {
-                    $errors[] = 'Item ' . substr(hash('sha256', $url), 0, 12) . ': ' . $e->getMessage();
+                    $itemHash = substr(hash('sha256', $url), 0, 12);
+                    $errors[] = 'Item ' . $itemHash . ': ' . $e->getMessage();
+                    $this->reportFailure($feed, $e, $itemHash);
                 }
             }
         } catch (\Throwable $e) {
             $errors[] = $e->getMessage();
+            $this->reportFailure($feed, $e);
         }
         $feed->lastFetchAt = $now;
         $feed->lastError = $errors ? substr(implode("\n", $errors), 0, 4000) : null;
         $this->em->flush();
 
         return true;
+    }
+
+    private function reportFailure(RssFeed $feed, \Throwable $error, ?string $itemHash = null): void
+    {
+        // The worker handles these exceptions locally so other items and feeds can continue.
+        try {
+            \Sentry\withScope(static function (Scope $scope) use ($feed, $error, $itemHash): void {
+                $scope->setTag('rss.feed_id', (string) $feed->id);
+                $scope->setTag('rss.stage', null === $itemHash ? 'feed' : 'item');
+                if (null !== $itemHash) {
+                    $scope->setExtra('rss.item_hash', $itemHash);
+                }
+                \Sentry\captureException($error);
+            });
+        } catch (\Throwable $reportingError) {
+            // A telemetry failure must not prevent the worker from recording the original error.
+            error_log('Unable to report RSS import failure to Sentry.');
+        }
     }
 
     private function hasSeenItem(RssFeed $feed, string $url, ?string $idHash): bool
