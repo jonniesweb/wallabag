@@ -3,6 +3,7 @@
 namespace Wallabag\Rss;
 
 use Wallabag\Helper\PublicHttpClient;
+use Wallabag\Helper\SpecialGrabbers;
 
 class FeedParser
 {
@@ -39,6 +40,8 @@ class FeedParser
         $nodes = $xp->query('/*[local-name()="rss"]/*[local-name()="channel"]/*[local-name()="item"] | /*[local-name()="feed"]/*[local-name()="entry"] | /*[local-name()="RDF"]/*[local-name()="item"]');
         $items = [];
         $idPositions = [];
+        $host = strtolower(parse_url($base, \PHP_URL_HOST) ?? '');
+        $mediumFeed = 'https' === parse_url($base, \PHP_URL_SCHEME) && ('medium.com' === $host || str_ends_with($host, '.medium.com'));
         foreach ($nodes as $node) {
             $atom = 'entry' === $node->localName;
             $idNodes = $xp->query('./*[local-name()="' . ($atom ? 'id' : 'guid') . '"]', $node);
@@ -83,13 +86,21 @@ class FeedParser
             if (null !== $idHash) {
                 $idPositions[$idHash] = \count($items);
             }
-            $items[] = [
-                'url' => PublicHttpClient::normalize($itemBase, $url),
+            $url = PublicHttpClient::normalize($itemBase, $url);
+            $item = [
+                'url' => $url,
                 'item_id_hash' => $idHash,
                 'title' => $text('title'),
                 'tags' => array_filter($tags),
                 'date' => $date,
             ];
+            if ($mediumFeed && !$atom && SpecialGrabbers::mediumUrl($url)) {
+                $body = $node->getElementsByTagNameNS('http://purl.org/rss/1.0/modules/content/', 'encoded')->item(0);
+                if ($body && \strlen($body->textContent) <= PublicHttpClient::DEFAULT_MAX_BYTES) {
+                    $item['medium_html'] = trim($body->textContent);
+                }
+            }
+            $items[] = $item;
         }
 
         return $items;

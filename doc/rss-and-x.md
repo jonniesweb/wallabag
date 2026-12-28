@@ -21,7 +21,7 @@ RSS retains the old 30-minute schedule, enabled/disabled subscriptions, configur
 
 The RSS worker accepts up to 20 MiB per feed or article response. It checks the normalized URL and a hash of the RSS GUID or Atom ID within each subscription. Missing IDs and IDs repeated in the same feed response use URL matching alone. Existing seen URLs acquire IDs as the feed is polled. An ID matching a previously seen URL also identifies a moved article. The worker never fetches an ID as a URL.
 
-The previous Medium-to-Freedium URL rewrite is deliberately removed: original URLs are kept and extraction failures are shown. Authentication, anti-bot gates and paywalls are not bypassed.
+For Medium's public HTTPS RSS feeds, the importer checks the final publication credit against the subscriber's saved articles. If the original is already saved, it records the Medium item as seen. Otherwise, when the article page returns HTTP 403, the importer can use the feed's `content:encoded` text. These snapshots are marked as unverified and omit media. A missing or unreadable body remains retryable. The importer does not use Freedium or fetch the credited link.
 
 ## API
 

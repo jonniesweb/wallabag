@@ -46,7 +46,7 @@ class ContentProxy
      * @param array  $content              Array with content provided for import with AT LEAST keys title, html, url to skip the fetchContent from the url
      * @param bool   $disableContentUpdate Whether to skip trying to fetch content using Graby
      */
-    public function updateEntry(Entry $entry, $url, array $content = [], $disableContentUpdate = false): void
+    public function updateEntry(Entry $entry, $url, array $content = [], $disableContentUpdate = false, ?string $mediumFeedHtml = null): void
     {
         $user = $entry->getUser();
         $config = $user ? $user->getConfig() : null;
@@ -59,7 +59,7 @@ class ContentProxy
             }
         }
         if (!$disableContentUpdate && !$this->validateContent($content) && $this->mediumExtractor && SpecialGrabbers::mediumUrl($url) && $config && $config->isMediumGrabberEnabled()) {
-            $content = $this->mediumExtractor->extract($url);
+            $content = $this->mediumExtractor->extract($url, $mediumFeedHtml);
             if (502 === $content['status'] && $entry->getContent()) {
                 $entry->setHttpStatus(502);
 

@@ -10,6 +10,7 @@ use Wallabag\Entity\Entry;
 use Wallabag\Entity\RssFeed;
 use Wallabag\Entity\RssSeenItem;
 use Wallabag\Helper\ContentProxy;
+use Wallabag\Helper\MediumExtractor;
 use Wallabag\Helper\PublicHttpClient;
 use Wallabag\Helper\SpecialGrabbers;
 use Wallabag\Helper\TagsAssigner;
@@ -67,10 +68,18 @@ class FeedImporter
                     }
                     $this->http->validate($url);
                     $entry = $this->entries->findByUrlAndUserId($url, $feed->user->getId());
+                    $medium = SpecialGrabbers::mediumUrl($url) && $feed->user->getConfig()?->isMediumGrabberEnabled();
+                    $feedHtml = $medium ? ($item['medium_html'] ?? null) : null;
+                    if (!$entry && $feedHtml && ($original = MediumExtractor::originalUrl($feedHtml))) {
+                        $existing = $this->entries->findByUrlAndUserId($original, $feed->user->getId());
+                        if ($existing && !$existing->isNotParsed() && $existing->getContent() && '502' !== (string) $existing->getHttpStatus()) {
+                            $entry = $existing;
+                        }
+                    }
                     if (!$entry) {
                         $entry = new Entry($feed->user);
-                        if (XPostExtractor::canonicalUrl($url) || (SpecialGrabbers::mediumUrl($url) && $feed->user->getConfig() && $feed->user->getConfig()->isMediumGrabberEnabled())) {
-                            $this->content->updateEntry($entry, $url);
+                        if (XPostExtractor::canonicalUrl($url) || $medium) {
+                            $this->content->updateEntry($entry, $url, mediumFeedHtml: $feedHtml);
                             if (502 === $entry->getHttpStatus()) {
                                 throw new \RuntimeException('Special public capture unavailable.');
                             }

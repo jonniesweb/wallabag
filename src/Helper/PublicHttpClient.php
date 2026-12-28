@@ -72,7 +72,7 @@ class PublicHttpClient
                 continue;
             }
             if ($status < 200 || $status >= 300) {
-                throw new \RuntimeException('Source returned HTTP ' . $status . '.');
+                throw new \RuntimeException('Source returned HTTP ' . $status . '.', $status);
             }
 
             return ['url' => $url, 'body' => $body, 'status' => $status];
